@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Interactive 3D LUT Generator (thanks RMTLE2025) (.cube)</title>
+  <style>
+    body { font-family: sans-serif; max-width: 700px; margin: auto; }
+    canvas { border: 1px solid #aaa; margin: 8px 0; display: block; max-width: 100%; }
+    .stop { margin: 4px 0; padding: 4px; border: 1px solid #ccc; }
+    button { margin: 4px 4px 4px 0; }
+    label { display: inline-block; min-width: 60px; }
+    input[type="number"], input[type="range"] {
+      width: 60px;
+    }
+  </style>
+</head>
+<body>
+<h2>Interactive 3D LUT Generator</h2>
+
+<div id="stops"></div>
+<button id="addStop">+ Add Gradient Stop</button>
+<button id="exportBtn">Export 3D LUT as .cube</button>
+
+<p>Gradient preview:</p>
+<canvas id="lutCanvas" width="256" height="32"></canvas>
+
+<p>Upload image for preview:</p>
+<input type="file" id="imageInput" accept="image/*">
+<canvas id="original" width="0" height="0"></canvas>
+<canvas id="mapped" width="0" height="0"></canvas>
+
+<script>
+function generateLUT(stops, size = 256) {
+  stops.sort((a, b) => a.pos - b.pos);
+  const lut = new Array(size);
+  for (let i = 0; i < size; i++) {
+    const t = i / (size - 1);
+
+    let left = stops[0];
+    let right = stops[stops.length - 1];
+    for (let j = 0; j < stops.length - 1; j++) {
+      if (t >= stops[j].pos && t <= stops[j + 1].pos) {
+        left = stops[j];
+        right = stops[j + 1];
+        break;
+      }
+    }
+
+    const localT = (t - left.pos) / (right.pos - left.pos);
+    const r = left.r + (right.r - left.r) * localT;
+    const g = left.g + (right.g - left.g) * localT;
+    const b = left.b + (right.b - left.b) * localT;
+    const a = (left.a + (right.a - left.a) * localT) / 255;
+
+    lut[i] = {r, g, b, a};
+  }
+  return lut;
+}
+
+function hexToRgba(hex, alpha) {
+  const bigint = parseInt(hex.slice(1), 16);
+  const r = (bigint >> 16) & 255;
+  const g = (bigint >> 8) & 255;
+  const b = bigint & 255;
+  return {r, g, b, a: alpha};
+}
+
+function updatePreview() {
+  const stops = getStops();
+  const lut = generateLUT(stops);
+  const canvas = document.getElementById("lutCanvas");
+  const ctx = canvas.getContext("2d");
+  const img = ctx.createImageData(256, 32);
+  for (let x = 0; x < 256; x++) {
+    const {r, g, b} = lut[x];
+    for (let y = 0; y < 32; y++) {
+      const idx = (y * 256 + x) * 4;
+      img.data[idx] = r;
+      img.data[idx + 1] = g;
+      img.data[idx + 2] = b;
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  // also update image preview if any
+  applyToImage(lut);
+  return lut;
+}
+
+function getStops() {
+  const stopElems = document.querySelectorAll(".stop");
+  const stops = [];
+  stopElems.forEach(el => {
+    const color = el.querySelector(".color").value;
+    const pos = parseFloat(el.querySelector(".pos").value);
+    const alpha = parseInt(el.querySelector(".alpha").value, 10);
+    const {r, g, b, a} = hexToRgba(color, alpha);
+    stops.push({pos, r, g, b, a});
+  });
+  return stops;
+}
+
+function addStop(pos = 0.5, color = "#ffffff", alpha = 255) {
+  const container = document.createElement("div");
+  container.className = "stop";
+
+  const colorInput = document.createElement("input");
+  colorInput.type = "color";
+  colorInput.value = color;
+  colorInput.className = "color";
+
+  const posInput = document.createElement("input");
+  posInput.type = "range";
+  posInput.min = 0; posInput.max = 1; posInput.step = 0.01;
+  posInput.value = pos;
+  posInput.className = "pos";
+
+  const posInputText = document.createElement("input");
+  posInputText.type = "number";
+  posInputText.min = 0;
+  posInputText.max = 1;
+  posInputText.step = 0.01;
+  posInputText.value = pos;
+  posInputText.className = "posText";
+
+  const alphaInput = document.createElement("input");
+  alphaInput.type = "range";
+  alphaInput.min = 0; alphaInput.max = 255; alphaInput.value = alpha;
+  alphaInput.className = "alpha";
+
+  const alphaInputText = document.createElement("input");
+  alphaInputText.type = "number";
+  alphaInputText.min = 0;
+  alphaInputText.max = 255;
+  alphaInputText.value = alpha;
+  alphaInputText.className = "alphaText";
+
+  const removeBtn = document.createElement("button");
+  removeBtn.textContent = "Remove";
+  removeBtn.onclick = () => { container.remove(); updatePreview(); };
+
+  [colorInput, posInput, alphaInput].forEach(input => {
+    input.oninput = () => {
+      posInputText.value = posInput.value;
+      alphaInputText.value = alphaInput.value;
+      updatePreview();
+    };
+  });
+
+  [posInputText, alphaInputText].forEach(input => {
+    input.oninput = () => {
+      if (input.classList.contains("posText")) {
+        posInput.value = posInputText.value;
+      } else if (input.classList.contains("alphaText")) {
+        alphaInput.value = alphaInputText.value;
+      }
+      updatePreview();
+    };
+  });
+
+  container.appendChild(document.createTextNode("Color: "));
+  container.appendChild(colorInput);
+  container.appendChild(document.createTextNode(" Pos: "));
+  container.appendChild(posInput);
+  container.appendChild(posInputText);
+  container.appendChild(document.createTextNode(" Alpha: "));
+  container.appendChild(alphaInput);
+  container.appendChild(alphaInputText);
+  container.appendChild(removeBtn);
+
+  document.getElementById("stops").appendChild(container);
+  updatePreview();
+}
+
+// Export .cube
+document.getElementById("exportBtn").addEventListener("click", () => {
+  const size = 33;
+  const lut = updatePreview();
+  let cube = "";
+  cube += "TITLE \"Custom 3D LUT\"\n";
+  cube += "LUT_3D_SIZE " + size + "\n";
+  cube += "DOMAIN_MIN 0.0 0.0 0.0\n";
+  cube += "DOMAIN_MAX 1.0 1.0 1.0\n";
+
+  for (let b = 0; b < size; b++) {
+    for (let g = 0; g < size; g++) {
+      for (let r = 0; r < size; r++) {
+        const R = r / (size - 1);
+        const G = g / (size - 1);
+        const B = b / (size - 1);
+
+        const lum = Math.round(
+          (0.2126 * R + 0.7152 * G + 0.0722 * B) * 255
+        );
+        const {r: lr, g: lg, b: lb, a} = lut[lum];
+        const outR = (lr * a + R * 255 * (1 - a)) / 255;
+        const outG = (lg * a + G * 255 * (1 - a)) / 255;
+        const outB = (lb * a + B * 255 * (1 - a)) / 255;
+        cube += `${outR.toFixed(6)} ${outG.toFixed(6)} ${outB.toFixed(6)}\n`;
+      }
+    }
+  }
+
+  const blob = new Blob([cube], {type: "text/plain"});
+  const link = document.createElement("a");
+  link.download = "LUT_33.cube";
+  link.href = URL.createObjectURL(blob);
+  link.click();
+});
+
+// Image preview logic
+const input = document.getElementById("imageInput");
+const origCanvas = document.getElementById("original");
+const mapCanvas = document.getElementById("mapped");
+const origCtx = origCanvas.getContext("2d");
+const mapCtx = mapCanvas.getContext("2d");
+
+let currentImage = null;
+
+input.addEventListener("change", e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    origCanvas.width = img.width;
+    origCanvas.height = img.height;
+    mapCanvas.width = img.width;
+    mapCanvas.height = img.height;
+    origCtx.drawImage(img, 0, 0);
+    currentImage = img;
+    updatePreview();
+  };
+  img.src = URL.createObjectURL(file);
+});
+
+function applyToImage(lut) {
+  if (!currentImage) return;
+  const w = currentImage.width;
+  const h = currentImage.height;
+  const src = origCtx.getImageData(0, 0, w, h);
+  const dst = mapCtx.createImageData(w, h);
+
+  for (let i = 0; i < src.data.length; i += 4) {
+    const lum = Math.round(
+      0.2126 * src.data[i] + 0.7152 * src.data[i + 1] + 0.0722 * src.data[i + 2]
+    );
+    const {r, g, b, a} = lut[lum];
+    dst.data[i]     = Math.round(r * a + src.data[i] * (1 - a));
+    dst.data[i + 1] = Math.round(g * a + src.data[i + 1] * (1 - a));
+    dst.data[i + 2] = Math.round(b * a + src.data[i + 2] * (1 - a));
+    dst.data[i + 3] = src.data[i + 3];
+  }
+  mapCtx.putImageData(dst, 0, 0);
+}
+
+// Hook up Add button
+document.getElementById("addStop").addEventListener("click", () => addStop());
+
+// Initialize with 2 stops
+addStop(0.0, "#ff0000", 255);
+addStop(1.0, "#00ff00", 255);
+</script>
+</body>
+</html>
